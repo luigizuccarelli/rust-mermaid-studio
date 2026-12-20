@@ -5,7 +5,7 @@ CARGO ?= cargo
 .DEFAULT_GOAL := help
 
 help:
-	@echo "TinyUI Studio - Cargo shortcuts"
+	@echo "rust-mermaid-studio - Cargo shortcuts"
 	@echo "  make fmt        Format Rust source"
 	@echo "  make fmt-check  Check formatting without changing files"
 	@echo "  make check      Run cargo check"
