@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mermaid-studio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "pulldown-cmark",
