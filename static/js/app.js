@@ -31,6 +31,56 @@
       .replace(/'/g, '&apos;');
   }
 
+  let colorProbeCtx = null;
+
+  function srgbColorToRgb(value) {
+    const match = /^color\(\s*srgb\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)(?:\s*\/\s*([-\d.]+))?\s*\)$/i.exec(
+      value
+    );
+    if (!match) return value;
+    const toByte = (n) => Math.round(Math.min(1, Math.max(0, Number(n))) * 255);
+    const r = toByte(match[1]);
+    const g = toByte(match[2]);
+    const b = toByte(match[3]);
+    if (match[4] !== undefined) {
+      const a = Math.max(0, Math.min(1, Number(match[4])));
+      return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')';
+    }
+    return 'rgb(' + r + ', ' + g + ', ' + b + ')';
+  }
+
+  /// Convert any computed CSS color to a legacy-compatible rgb()/rgba() value so
+  /// exported SVGs keep their colors in viewers that lack CSS Color 4 support.
+  function normalizeCssColor(value) {
+    let v = String(value || '').trim();
+    if (
+      !v ||
+      v === 'none' ||
+      v === 'transparent' ||
+      v === 'currentColor' ||
+      /^(url|var)\(/i.test(v)
+    ) {
+      return v;
+    }
+    v = srgbColorToRgb(v);
+    try {
+      if (!colorProbeCtx) colorProbeCtx = document.createElement('canvas').getContext('2d');
+      const sentinel = '#010203';
+      colorProbeCtx.fillStyle = sentinel;
+      colorProbeCtx.fillStyle = v;
+      const out = colorProbeCtx.fillStyle;
+      if (out && out !== sentinel) return srgbColorToRgb(out);
+      const sentinel2 = '#040506';
+      colorProbeCtx.fillStyle = sentinel2;
+      colorProbeCtx.fillStyle = v;
+      const out2 = colorProbeCtx.fillStyle;
+      if (out2 && out2 !== sentinel2) return srgbColorToRgb(out2);
+    } catch (e) {
+      /* ignore */
+    }
+    return v;
+  }
+
   function slugify(input) {
     return String(input || '')
       .normalize('NFKD')
@@ -686,21 +736,130 @@
   /* SVG / PNG / source export builders                                  */
   /* ------------------------------------------------------------------ */
 
+  const SVG_ATTR_CSS_PROPS = {
+    fill: 'fill',
+    stroke: 'stroke',
+    'stroke-width': 'stroke-width',
+    'stroke-dasharray': 'stroke-dasharray',
+    'stroke-dashoffset': 'stroke-dashoffset',
+    'stroke-opacity': 'stroke-opacity',
+    'stroke-linecap': 'stroke-linecap',
+    'stroke-linejoin': 'stroke-linejoin',
+    'stroke-miterlimit': 'stroke-miterlimit',
+    'fill-opacity': 'fill-opacity',
+    'fill-rule': 'fill-rule',
+    'clip-rule': 'clip-rule',
+    opacity: 'opacity',
+    color: 'color',
+    'font-family': 'font-family',
+    'font-size': 'font-size',
+    'font-weight': 'font-weight',
+    'font-style': 'font-style',
+    filter: 'filter',
+    'stop-color': 'stop-color',
+    'stop-opacity': 'stop-opacity',
+    'flood-color': 'flood-color',
+    'flood-opacity': 'flood-opacity',
+    'lighting-color': 'lighting-color',
+    'text-decoration-color': 'text-decoration-color',
+    'marker-start': 'marker-start',
+    'marker-mid': 'marker-mid',
+    'marker-end': 'marker-end',
+  };
+
+  const COLOR_CSS_PROPS = new Set([
+    'fill',
+    'stroke',
+    'color',
+    'stop-color',
+    'flood-color',
+    'lighting-color',
+    'text-decoration-color',
+  ]);
+
+  /// Bake Mermaid v13's CSS custom properties (and CSS Color 4 relative colors)
+  /// into plain presentation attributes. External SVG viewers do not resolve
+  /// `var(--_nt)` / `color(from ...)` in presentation attributes, which made
+  /// dark-theme labels fall back to black.
+  function bakeComputedStyles(root) {
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText =
+      'position:fixed;left:-100000px;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;';
+    host.appendChild(root);
+    document.body.appendChild(host);
+    try {
+      const elements = [root, ...root.querySelectorAll('*')];
+      for (const el of elements) {
+        const cs = getComputedStyle(el);
+        for (const attr of Array.from(el.attributes)) {
+          if (!/var\(/i.test(attr.value)) continue;
+          const cssProp = SVG_ATTR_CSS_PROPS[attr.name.toLowerCase()];
+          if (!cssProp) continue;
+          let resolved = cs.getPropertyValue(cssProp);
+          if (!resolved || !resolved.trim()) continue;
+          resolved = resolved.trim();
+          if (COLOR_CSS_PROPS.has(cssProp)) resolved = normalizeCssColor(resolved);
+          el.setAttribute(attr.name, resolved);
+        }
+        if (el.style && el.style.length) {
+          const names = [];
+          for (let i = 0; i < el.style.length; i++) names.push(el.style[i]);
+          for (const name of names) {
+            if (name.startsWith('--')) continue;
+            const value = el.style.getPropertyValue(name);
+            if (!/var\(|color\(/i.test(value)) continue;
+            let resolved = cs.getPropertyValue(name).trim();
+            if (!resolved) continue;
+            if (COLOR_CSS_PROPS.has(name) || /color$/i.test(name)) {
+              resolved = normalizeCssColor(resolved);
+            }
+            el.style.setProperty(name, resolved, el.style.getPropertyPriority(name));
+          }
+        }
+      }
+
+      // Drop the now-unused custom property declarations (and any disabled
+      // max-width rules) so the export has no modern CSS dependencies left.
+      const hasVarStyleSheet = Array.from(root.querySelectorAll('style')).some((style) =>
+        /var\(/i.test(style.textContent || '')
+      );
+      if (!hasVarStyleSheet) {
+        for (const el of elements) {
+          if (!el.style || !el.style.length) continue;
+          const customProps = [];
+          for (let i = 0; i < el.style.length; i++) {
+            const name = el.style[i];
+            if (name.startsWith('--')) customProps.push(name);
+          }
+          for (const prop of customProps) el.style.removeProperty(prop);
+          if (el === root) el.style.removeProperty('max-width');
+          if (!el.style.length) el.removeAttribute('style');
+        }
+      }
+    } finally {
+      host.remove();
+    }
+  }
+
   function parseDiagramSvg(diagram) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(diagram.svg, 'image/svg+xml');
-    const root = doc.documentElement;
-    if (!root || root.nodeName.toLowerCase() !== 'svg') {
+    const parsed = doc.documentElement;
+    if (!parsed || parsed.nodeName.toLowerCase() !== 'svg') {
       throw new Error('Invalid rendered SVG');
     }
-    const dims = naturalSvgDimensions(root, diagram);
-    const style = (root.getAttribute('style') || '').replace(/max-width\s*:[^;]+;?/gi, '').trim();
-    if (style) root.setAttribute('style', style);
-    else root.removeAttribute('style');
-    root.setAttribute('width', String(dims.width));
-    root.setAttribute('height', String(dims.height));
-    root.setAttribute('viewBox', dims.viewBox.join(' '));
-    root.setAttribute('xmlns', SVG_NS);
+    const dims = naturalSvgDimensions(parsed, diagram);
+    const style = (parsed.getAttribute('style') || '').replace(/max-width\s*:[^;]+;?/gi, '').trim();
+    if (style) parsed.setAttribute('style', style);
+    else parsed.removeAttribute('style');
+    parsed.setAttribute('width', String(dims.width));
+    parsed.setAttribute('height', String(dims.height));
+    parsed.setAttribute('viewBox', dims.viewBox.join(' '));
+    parsed.setAttribute('xmlns', SVG_NS);
+
+    const root = document.importNode(parsed, true);
+    bakeComputedStyles(root);
     return { root, width: dims.width, height: dims.height };
   }
 

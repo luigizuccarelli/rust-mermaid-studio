@@ -1,6 +1,6 @@
 [package]
 name = "rust-mermaid-studio"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "A markdown + Mermaid.js diagram editor with a Rust backend and htmx frontend"
 license = "MIT"

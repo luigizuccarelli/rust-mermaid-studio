@@ -109,7 +109,7 @@ Saved documents live in `data/documents/<slug>.md` and exported/imported SVGs in
 
 ### Export notes
 
-- **Current diagram SVG** keeps Mermaid's rich node styling, links and formatting, adds the current theme background and padding, and embeds the SVG's own `<style>` rules so it renders standalone in browsers, Inkscape, and modern SVG viewers. Flowchart labels that Mermaid renders with `foreignObject` still require an SVG viewer with HTML embedding support (browsers/Inkscape).
+- **Current diagram SVG** keeps Mermaid's rich node styling, links and formatting, adds the current theme background and padding, and bakes CSS custom properties / relative colors into explicit `#hex`/`rgb()` fills, strokes and fonts. That keeps dark-theme text light in standalone SVG viewers that do not support `var(--…)` or CSS Color 4 relative colors.
 - **All diagrams SVG** stacks each rendered diagram vertically on a single background, with each nested SVG kept at its natural size; broken diagrams are skipped with a toast note.
 - **PNG** imports the standalone SVG into an image and rasterizes it at 2× on a canvas (capped at 12000 px per side).
 - **Mermaid (.mmd)** downloads just the active diagram's Mermaid source.
